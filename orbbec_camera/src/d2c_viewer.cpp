@@ -27,12 +27,14 @@
 
 namespace orbbec_camera {
 D2CViewer::D2CViewer(rclcpp::Node* const node, rmw_qos_profile_t rgb_qos,
-                     rmw_qos_profile_t depth_qos, bool use_intra_process)
+                     rmw_qos_profile_t depth_qos, bool use_intra_process,
+                     const std::string& color_topic, const std::string& depth_topic,
+                     const std::string& output_topic)
     : node_(node), logger_(rclcpp::get_logger("d2c_viewer")), is_active_(true) {
   rgb_sub_ = std::make_shared<message_filters::Subscriber<sensor_msgs::msg::Image>>(
-      node_, "color/image_raw", rgb_qos);
+      node_, color_topic, rgb_qos);
   depth_sub_ = std::make_shared<message_filters::Subscriber<sensor_msgs::msg::Image>>(
-      node_, "depth/image_raw", depth_qos);
+      node_, depth_topic, depth_qos);
   sync_ = std::make_shared<message_filters::Synchronizer<MySyncPolicy>>(MySyncPolicy(10), *rgb_sub_,
                                                                         *depth_sub_);
   sync_->setMaxIntervalDuration(rclcpp::Duration::from_seconds(1.0));  // 1s
@@ -45,8 +47,7 @@ D2CViewer::D2CViewer(rclcpp::Node* const node, rmw_qos_profile_t rgb_qos,
   if (use_intra_process) {
     qos = rclcpp::QoS(1);
   }
-  d2c_viewer_pub_ =
-      node_->create_publisher<sensor_msgs::msg::Image>("depth_to_color/image_raw", qos);
+  d2c_viewer_pub_ = node_->create_publisher<sensor_msgs::msg::Image>(output_topic, qos);
 }
 
 D2CViewer::~D2CViewer() {

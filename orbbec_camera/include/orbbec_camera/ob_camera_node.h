@@ -310,6 +310,10 @@ class OBCameraNode {
 
   void setupTopics();
 
+  // Prepends topic_prefix_ to a node-relative topic name. Returns name unchanged
+  // when no prefix is configured.
+  std::string resolveTopicName(const std::string& name) const;
+
   void setupImagePublisher(const stream_index_pair& stream_index);
 
   void setupPipelineConfig();
@@ -657,6 +661,11 @@ class OBCameraNode {
   std::unique_ptr<ob::Pipeline> imuPipeline_ = nullptr;
   std::atomic_bool pipeline_started_{false};
   std::string camera_name_ = "camera";
+  // Optional extra namespace inserted in front of every published topic, so that a
+  // robot name and a camera name can be composed independently of the node namespace.
+  std::string topic_prefix_;
+  // Suffix used for raw image topics, e.g. "image_raw" -> color/image_raw.
+  std::string image_topic_name_ = "image_raw";
   std::string accel_gyro_frame_id_ = "camera_accel_gyro_optical_frame";
   const std::string imu_frame_id_ = "camera_gyro_frame";
   std::shared_ptr<ob::Config> pipeline_config_ = nullptr;

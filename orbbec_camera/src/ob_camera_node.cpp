@@ -747,7 +747,11 @@ OBCameraNode::OBCameraNode(rclcpp::Node *node, std::shared_ptr<ob::Device> devic
   if (enable_d2c_viewer_) {
     auto rgb_qos = getRMWQosProfileFromString(image_qos_[COLOR]);
     auto depth_qos = getRMWQosProfileFromString(image_qos_[DEPTH]);
-    d2c_viewer_ = std::make_unique<D2CViewer>(node_, rgb_qos, depth_qos, use_intra_process_);
+    d2c_viewer_ = std::make_unique<D2CViewer>(
+        node_, rgb_qos, depth_qos, use_intra_process_,
+        resolveTopicName("color/" + image_topic_name_),
+        resolveTopicName("depth/" + image_topic_name_),
+        resolveTopicName("depth_to_color/" + image_topic_name_));
   }
   setupImageBuffers();
   is_camera_node_initialized_ = true;
@@ -4371,6 +4375,15 @@ void OBCameraNode::setupDefaultImageFormat() {
 
 void OBCameraNode::getParameters() {
   setAndGetNodeParameter<std::string>(camera_name_, "camera_name", "camera");
+  setAndGetNodeParameter<std::string>(topic_prefix_, "topic_prefix", "");
+  setAndGetNodeParameter<std::string>(image_topic_name_, "image_topic_name", "image_raw");
+  // Tolerate a leading or trailing slash so that "/robot/cam/" behaves like "robot/cam".
+  while (!topic_prefix_.empty() && topic_prefix_.front() == '/') {
+    topic_prefix_.erase(topic_prefix_.begin());
+  }
+  while (!topic_prefix_.empty() && topic_prefix_.back() == '/') {
+    topic_prefix_.pop_back();
+  }
   camera_link_frame_id_ = camera_name_ + "_link";
   for (auto stream_index : IMAGE_STREAMS) {
     std::string param_name = stream_name_[stream_index] + "_width";
@@ -5261,7 +5274,7 @@ void OBCameraNode::setupConfidencePublishers() {
     image_qos_profile = rmw_qos_profile_default;
   }
   confidence_image_publisher_ = node_->create_publisher<sensor_msgs::msg::Image>(
-      "confidence/image_raw",
+      resolveTopicName("confidence/" + image_topic_name_),
       rclcpp::QoS(rclcpp::QoSInitialization::from_rmw(image_qos_profile), image_qos_profile));
 }
 
@@ -5323,6 +5336,13 @@ void OBCameraNode::setupCameraInfo() {
   }
 }
 
+std::string OBCameraNode::resolveTopicName(const std::string &name) const {
+  if (topic_prefix_.empty()) {
+    return name;
+  }
+  return topic_prefix_ + "/" + name;
+}
+
 void OBCameraNode::setupImagePublisher(const stream_index_pair &stream_index) {
   if (!enable_stream_[stream_index]) {
     image_publishers_.erase(stream_index);
@@ -5330,7 +5350,7 @@ void OBCameraNode::setupImagePublisher(const stream_index_pair &stream_index) {
     return;
   }
 
-  const std::string topic = stream_name_[stream_index] + "/image_raw";
+  const std::string topic = resolveTopicName(stream_name_[stream_index] + "/" + image_topic_name_);
   auto image_qos_profile = getRMWQosProfileFromString(image_qos_[stream_index]);
   if (use_intra_process_) {
     image_qos_profile = rmw_qos_profile_default;
@@ -5366,14 +5386,15 @@ void OBCameraNode::setupPublishers() {
   }
   if (enable_colored_point_cloud_) {
     depth_registration_cloud_pub_ = node_->create_publisher<PointCloud2>(
-        "depth_registered/points",
+        resolveTopicName("depth_registered/points"),
         rclcpp::QoS(rclcpp::QoSInitialization::from_rmw(point_cloud_qos_profile),
                     point_cloud_qos_profile));
   }
   if (enable_point_cloud_) {
     depth_cloud_pub_ = node_->create_publisher<PointCloud2>(
-        "depth/points", rclcpp::QoS(rclcpp::QoSInitialization::from_rmw(point_cloud_qos_profile),
-                                    point_cloud_qos_profile));
+        resolveTopicName("depth/points"),
+        rclcpp::QoS(rclcpp::QoSInitialization::from_rmw(point_cloud_qos_profile),
+                    point_cloud_qos_profile));
   }
   auto device_info = device_->getDeviceInfo();
   CHECK_NOTNULL(device_info.get());
@@ -5384,7 +5405,7 @@ void OBCameraNode::setupPublishers() {
     std::string name = stream_name_[stream_index];
     setupImagePublisher(stream_index);
 
-    std::string topic = name + "/camera_info";
+    std::string topic = resolveTopicName(name + "/camera_info");
     auto camera_info_qos = camera_info_qos_[stream_index];
     auto camera_info_qos_profile = getRMWQosProfileFromString(camera_info_qos);
     if (use_intra_process_) {
@@ -5396,7 +5417,7 @@ void OBCameraNode::setupPublishers() {
     if (isPublishMetaData(pid_)) {
       metadata_publishers_[stream_index] =
           node_->create_publisher<orbbec_camera_msgs::msg::Metadata>(
-              name + "/metadata",
+              resolveTopicName(name + "/metadata"),
               rclcpp::QoS(rclcpp::QoSInitialization::from_rmw(camera_info_qos_profile),
                           camera_info_qos_profile));
     }
@@ -5405,17 +5426,18 @@ void OBCameraNode::setupPublishers() {
   syncSoftwareAlignment();
 
   if (enable_sync_output_accel_gyro_) {
-    std::string topic_name = stream_name_[GYRO] + "_" + stream_name_[ACCEL] + "/sample";
+    std::string topic_name =
+        resolveTopicName(stream_name_[GYRO] + "_" + stream_name_[ACCEL] + "/sample");
     auto data_qos = getRMWQosProfileFromString(imu_qos_[GYRO]);
     if (use_intra_process_) {
       data_qos = rmw_qos_profile_default;
     }
     imu_gyro_accel_publisher_ = node_->create_publisher<sensor_msgs::msg::Imu>(
         topic_name, rclcpp::QoS(rclcpp::QoSInitialization::from_rmw(data_qos), data_qos));
-    topic_name = stream_name_[GYRO] + "/imu_info";
+    topic_name = resolveTopicName(stream_name_[GYRO] + "/imu_info");
     imu_info_publishers_[GYRO] = node_->create_publisher<orbbec_camera_msgs::msg::IMUInfo>(
         topic_name, rclcpp::QoS(rclcpp::QoSInitialization::from_rmw(data_qos), data_qos));
-    topic_name = stream_name_[ACCEL] + "/imu_info";
+    topic_name = resolveTopicName(stream_name_[ACCEL] + "/imu_info");
     imu_info_publishers_[ACCEL] = node_->create_publisher<orbbec_camera_msgs::msg::IMUInfo>(
         topic_name, rclcpp::QoS(rclcpp::QoSInitialization::from_rmw(data_qos), data_qos));
   } else {
@@ -5423,14 +5445,14 @@ void OBCameraNode::setupPublishers() {
       if (!enable_stream_[stream_index]) {
         continue;
       }
-      std::string data_topic_name = stream_name_[stream_index] + "/sample";
+      std::string data_topic_name = resolveTopicName(stream_name_[stream_index] + "/sample");
       auto data_qos = getRMWQosProfileFromString(imu_qos_[stream_index]);
       if (use_intra_process_) {
         data_qos = rmw_qos_profile_default;
       }
       imu_publishers_[stream_index] = node_->create_publisher<sensor_msgs::msg::Imu>(
           data_topic_name, rclcpp::QoS(rclcpp::QoSInitialization::from_rmw(data_qos), data_qos));
-      data_topic_name = stream_name_[stream_index] + "/imu_info";
+      data_topic_name = resolveTopicName(stream_name_[stream_index] + "/imu_info");
       imu_info_publishers_[stream_index] =
           node_->create_publisher<orbbec_camera_msgs::msg::IMUInfo>(
               data_topic_name,
@@ -5443,47 +5465,50 @@ void OBCameraNode::setupPublishers() {
   }
   if (enable_stream_[DEPTH] && enable_stream_[INFRA0] && enable_publish_extrinsic_) {
     depth_to_other_extrinsics_publishers_[INFRA0] =
-        node_->create_publisher<orbbec_camera_msgs::msg::Extrinsics>("depth_to_ir", extrinsics_qos);
+        node_->create_publisher<orbbec_camera_msgs::msg::Extrinsics>(
+            resolveTopicName("depth_to_ir"), extrinsics_qos);
   }
   if (enable_stream_[DEPTH] && enable_stream_[COLOR] && enable_publish_extrinsic_) {
     depth_to_other_extrinsics_publishers_[COLOR] =
-        node_->create_publisher<orbbec_camera_msgs::msg::Extrinsics>("depth_to_color",
-                                                                     extrinsics_qos);
+        node_->create_publisher<orbbec_camera_msgs::msg::Extrinsics>(
+            resolveTopicName("depth_to_color"), extrinsics_qos);
   }
   if (enable_stream_[DEPTH] && enable_stream_[INFRA1] && enable_publish_extrinsic_) {
     depth_to_other_extrinsics_publishers_[INFRA1] =
-        node_->create_publisher<orbbec_camera_msgs::msg::Extrinsics>("depth_to_left_ir",
-                                                                     extrinsics_qos);
+        node_->create_publisher<orbbec_camera_msgs::msg::Extrinsics>(
+            resolveTopicName("depth_to_left_ir"), extrinsics_qos);
   }
   if (enable_stream_[DEPTH] && enable_stream_[INFRA2] && enable_publish_extrinsic_) {
     depth_to_other_extrinsics_publishers_[INFRA2] =
-        node_->create_publisher<orbbec_camera_msgs::msg::Extrinsics>("depth_to_right_ir",
-                                                                     extrinsics_qos);
+        node_->create_publisher<orbbec_camera_msgs::msg::Extrinsics>(
+            resolveTopicName("depth_to_right_ir"), extrinsics_qos);
   }
   if (enable_stream_[DEPTH] && enable_stream_[ACCEL] && enable_publish_extrinsic_) {
     depth_to_other_extrinsics_publishers_[ACCEL] =
-        node_->create_publisher<orbbec_camera_msgs::msg::Extrinsics>("depth_to_accel",
-                                                                     extrinsics_qos);
+        node_->create_publisher<orbbec_camera_msgs::msg::Extrinsics>(
+            resolveTopicName("depth_to_accel"), extrinsics_qos);
   }
   if (enable_stream_[DEPTH] && enable_stream_[GYRO] && enable_publish_extrinsic_) {
     depth_to_other_extrinsics_publishers_[GYRO] =
-        node_->create_publisher<orbbec_camera_msgs::msg::Extrinsics>("depth_to_gyro",
-                                                                     extrinsics_qos);
+        node_->create_publisher<orbbec_camera_msgs::msg::Extrinsics>(
+            resolveTopicName("depth_to_gyro"), extrinsics_qos);
   }
   if (enable_stream_[COLOR_LEFT] && enable_stream_[COLOR_RIGHT] && enable_publish_extrinsic_) {
     depth_to_other_extrinsics_publishers_[COLOR_LEFT] =
-        node_->create_publisher<orbbec_camera_msgs::msg::Extrinsics>("left_color_to_right_color",
-                                                                     extrinsics_qos);
+        node_->create_publisher<orbbec_camera_msgs::msg::Extrinsics>(
+            resolveTopicName("left_color_to_right_color"), extrinsics_qos);
   }
-  depth_filters_status_pub_ =
-      node_->create_publisher<DepthFiltersStatus>("depth_filters/status", extrinsics_qos);
+  depth_filters_status_pub_ = node_->create_publisher<DepthFiltersStatus>(
+      resolveTopicName("depth_filters/status"), extrinsics_qos);
   publishDepthFiltersStatus();
 
   if (enable_lrm_obstacle_distance_publish_) {
+    const std::string lrm_topic = resolveTopicName("lrm/obstacle_distance");
     lrm_obstacle_distance_pub_ =
-        node_->create_publisher<std_msgs::msg::Int32>("lrm/obstacle_distance", rclcpp::QoS(10));
-    RCLCPP_INFO_STREAM(logger_, "Publishing LRM obstacle distance on lrm/obstacle_distance at "
-                                    << lrm_obstacle_distance_publish_rate_ << " Hz");
+        node_->create_publisher<std_msgs::msg::Int32>(lrm_topic, rclcpp::QoS(10));
+    RCLCPP_INFO_STREAM(logger_, "Publishing LRM obstacle distance on "
+                                    << lrm_topic << " at " << lrm_obstacle_distance_publish_rate_
+                                    << " Hz");
     auto publish_period = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::duration<double>(1.0 / lrm_obstacle_distance_publish_rate_));
     if (publish_period < std::chrono::milliseconds(1)) {
@@ -5505,12 +5530,13 @@ void OBCameraNode::syncSoftwareAlignment() {
       if (use_intra_process_) {
         depth_image_qos_profile = rmw_qos_profile_default;
       }
+      const std::string depth_unaligned_topic = resolveTopicName("depth/image_unaligned");
       if (use_intra_process_) {
         depth_unaligned_publisher_ = std::make_shared<image_rcl_publisher>(
-            *node_, "depth/image_unaligned", depth_image_qos_profile);
+            *node_, depth_unaligned_topic, depth_image_qos_profile);
       } else {
         depth_unaligned_publisher_ = std::make_shared<image_transport_publisher>(
-            *node_, "depth/image_unaligned", depth_image_qos_profile);
+            *node_, depth_unaligned_topic, depth_image_qos_profile);
       }
     }
     return;

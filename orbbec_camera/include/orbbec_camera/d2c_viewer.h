@@ -26,8 +26,13 @@
 namespace orbbec_camera {
 class D2CViewer {
  public:
+  // color_topic/depth_topic/output_topic are node-relative names; the caller resolves
+  // them so that a configured topic prefix and image topic name are honoured here too.
   explicit D2CViewer(rclcpp::Node* const node, rmw_qos_profile_t rgb_qos,
-                     rmw_qos_profile_t depth_qos, bool use_intra_process = false);
+                     rmw_qos_profile_t depth_qos, bool use_intra_process = false,
+                     const std::string& color_topic = "color/image_raw",
+                     const std::string& depth_topic = "depth/image_raw",
+                     const std::string& output_topic = "depth_to_color/image_raw");
   ~D2CViewer();
 
   void messageCallback(const sensor_msgs::msg::Image::ConstSharedPtr& rgb_msg,
