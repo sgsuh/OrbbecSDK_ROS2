@@ -1,0 +1,63 @@
+# OrbbecSDK ROS2 Wrapper v2 - ROS 2 Jazzy container
+#
+#   docker compose -f docker/docker-compose.yml build
+#   docker compose -f docker/docker-compose.yml up -d
+#   docker compose -f docker/docker-compose.yml exec orbbec bash
+#
+services:
+  orbbec:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        ROS_DISTRO: ${ROS_DISTRO:-jazzy}
+    image: orbbec_ros2:${ROS_DISTRO:-jazzy}
+    container_name: orbbec_ros2_${ROS_DISTRO:-jazzy}
+    hostname: orbbec-ros2
+
+    # USB / Ethernet cameras need raw device access and hot-plug visibility.
+    privileged: true
+
+    # host networking: required for Ethernet models (Gemini 335Le/435Le/338Le)
+    # device discovery and gives DDS the same view as the host.
+    network_mode: host
+    ipc: host
+
+    stdin_open: true
+    tty: true
+    shm_size: "2gb"
+
+    environment:
+      - ROS_DISTRO=${ROS_DISTRO:-jazzy}
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
+      - RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}
+      # --- GUI (rviz2 / rqt) via WSLg or a plain X server ---
+      - DISPLAY=${DISPLAY:-:0}
+      - WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}
+      - XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/mnt/wslg/runtime-dir}
+      - PULSE_SERVER=${PULSE_SERVER:-/mnt/wslg/PulseServer}
+      - QT_X11_NO_MITSHM=1
+      # WSLg has no hardware GL for containers; software rendering keeps rviz2 stable.
+      - LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE:-1}
+
+    volumes:
+      # Source tree, mounted where README.MD expects the clone to live.
+      - ..:/ros2_ws/src/OrbbecSDK_ROS2
+      # Build artifacts stay in named volumes so the host tree is never polluted.
+      - orbbec_build:/ros2_ws/build
+      - orbbec_install:/ros2_ws/install
+      - orbbec_log:/ros2_ws/log
+      # Device access (USB cameras, hot-plug).
+      - /dev:/dev
+      - /run/udev:/run/udev:ro
+      # GUI sockets. /mnt/wslg exists on WSL2 only - drop these two lines on
+      # a native Linux host.
+      - /tmp/.X11-unix:/tmp/.X11-unix
+      - /mnt/wslg:/mnt/wslg
+
+    command: bash
+
+volumes:
+  orbbec_build:
+  orbbec_install:
+  orbbec_log:
